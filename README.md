@@ -1,54 +1,40 @@
 # Campus Event Scraper
 
-A production-quality Python web scraper that collects, parses, and stores university event listings in a structured SQLite database. Built to handle malformed HTML, inconsistent data formats, and network failures with graceful fallbacks.
+A Python scraper that pulls university event listings off the web, cleans them up, and stuffs them into a SQLite database you can actually query. It's defensive about the parts of the real world that break scrapers: messy HTML, half empty fields, flaky networks, and the same event showing up in three places.
 
-## Project Overview
+I built this because I wanted a small but real backend project covering scraping, data cleaning, schema design, and a CLI all in one repo.
 
-This project demonstrates core backend engineering skills: web scraping, data normalization, error handling, database design, and CLI development. The scraper reliably collects event data from university web pages, processes it through a cleaning pipeline, and stores it in a normalized schema for efficient querying.
+## What it does
 
-## Key Features
+* Pulls events from a list of configured university pages
+* Normalizes dates, times, and locations so they're consistent in the DB
+* Retries on network failures with exponential backoff
+* Falls back to a mock dataset when sources are unreachable, so you can still run it offline
+* Skips duplicates using the event URL as the unique key
+* Indexes the SQLite tables for fast searches and date range queries
+* Ships with a small CLI for scraping, listing, searching, and stats
 
-- **Robust Web Scraping**: Handles malformed HTML, inconsistent formats, and missing fields
-- **Smart Data Cleaning**: Normalizes dates, times, locations, and text fields
-- **Retry Logic**: Configurable exponential backoff with intelligent failure handling
-- **Graceful Degradation**: Falls back to mock data if sources are unavailable (works offline)
-- **Deduplication**: Prevents duplicate events using URL as unique identifier
-- **Efficient Querying**: Indexed SQLite database for fast searches and filtering
-- **CLI Interface**: User-friendly command-line tool with multiple operations
+## Stack
 
-## Technology Stack
+Python 3.7 or newer. BeautifulSoup4 for HTML parsing, `requests` for HTTP, `urllib3` for the retry/backoff config, and `sqlite3` (stdlib) for storage.
 
-- **Python 3.7+**
-- **BeautifulSoup4**: HTML parsing and extraction
-- **requests**: HTTP client with retry mechanisms
-- **sqlite3**: Structured data persistence
-- **urllib3**: Retry logic and backoff strategies
-
-## Installation
-
-### Prerequisites
-- Python 3.7 or higher
-- pip
-
-### Setup
+## Setup
 
 ```bash
-# Clone or navigate to the project directory
 cd campus-event-scraper
-
-# Install dependencies
 pip install -r requirements.txt
 ```
 
-## Usage
+## Using the CLI
 
-### Scrape Events
+### Scrape
+
 ```bash
 python main.py scrape
 ```
-Scrapes all configured sources and stores events in the SQLite database.
 
-**Output:**
+This hits every configured source and writes any new events to the database. A run looks like this:
+
 ```
 Starting scraper...
 INFO - Fetching https://www.rutgers.edu/events...
@@ -70,30 +56,29 @@ Sample events:
 ...
 ```
 
-### List All Events
-```bash
-python main.py list
-```
-Display all events stored in the database.
+### List everything
 
 ```bash
-# Limit to first 10 results
+python main.py list
 python main.py list --limit 10
 ```
 
-### Search Events
+### Search
+
 ```bash
 python main.py search --query "python"
 ```
-Search for events containing specific keywords in title, description, or location.
 
-### Database Statistics
+Looks for the query string in titles, descriptions, and locations.
+
+### Stats
+
 ```bash
 python main.py stats
 ```
-View summary statistics about collected events.
 
-**Output:**
+Sample output:
+
 ```
 ============================================================
 DATABASE STATISTICS
@@ -101,7 +86,7 @@ DATABASE STATISTICS
 Total events:              4
 
 Events by source:
-  - Rutgers Events (mock): 4
+  Rutgers Events (mock): 4
 
 Earliest event date:       2026-04-08
 Latest event date:         2026-04-21
@@ -109,60 +94,57 @@ Events in next 7 days:     2
 ============================================================
 ```
 
-## Project Structure
+## Layout
 
 ```
 campus-event-scraper/
 ├── scraper/
-│   ├── __init__.py          # Package initialization
-│   ├── models.py            # Event dataclass with validation
-│   ├── database.py          # SQLite database operations
-│   ├── cleaner.py           # Data cleaning and normalization
-│   └── scraper.py           # Web scraper with BeautifulSoup
-├── main.py                  # CLI entry point with argparse
-├── config.py                # Configuration and settings
-├── requirements.txt         # Python dependencies
-└── README.md               # This file
+│   ├── __init__.py
+│   ├── models.py     # Event dataclass with validation
+│   ├── database.py   # SQLite operations
+│   ├── cleaner.py    # Text and date normalization
+│   └── scraper.py    # The actual scraper, built on requests + BS4
+├── main.py           # CLI entry point (argparse)
+├── config.py         # Configuration: sources, timeouts, retry, logging
+├── requirements.txt
+└── README.md
 ```
 
-## Architecture
-
-### Data Flow
+## How the pipeline flows
 
 ```
-Web Sources
-    ↓
+Web sources
+   ↓
 EventScraper (with retry logic)
-    ↓
+   ↓
 BeautifulSoup (HTML parsing)
-    ↓
-DataCleaner (text normalization, date parsing)
-    ↓
-Event Model (validation)
-    ↓
-DatabaseManager (SQLite storage with deduplication)
-    ↓
-Query Interface (list, search, filter)
+   ↓
+DataCleaner (text + date normalization)
+   ↓
+Event model (validation)
+   ↓
+DatabaseManager (SQLite, dedupe on URL)
+   ↓
+CLI: list, search, stats
 ```
 
-### Event Model
+## Event schema
 
-Each event is structured with the following fields:
+Each event ends up shaped like this:
 
-| Field | Type | Description |
-|-------|------|-------------|
-| title | str | Event name (required) |
-| description | str | Full event description |
-| date | str | Date in YYYY-MM-DD format |
-| time | str | Time in HH:MM format |
-| location | str | Physical venue |
-| url | str | Link to event details (unique) |
-| source | str | Data source identifier |
-| scraped_at | datetime | Timestamp of scrape |
+| Field | Type | Notes |
+|---|---|---|
+| `title` | str | Required |
+| `description` | str | Full text |
+| `date` | str | YYYY-MM-DD |
+| `time` | str | HH:MM |
+| `location` | str | Venue |
+| `url` | str | Unique key, used for dedupe |
+| `source` | str | Which source it came from |
+| `scraped_at` | datetime | When it was pulled |
 
-### Database Schema
+### Table
 
-**events table:**
 ```sql
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
@@ -178,33 +160,34 @@ CREATE TABLE events (
 )
 ```
 
-Indexes on `date`, `source`, and `title` for efficient querying.
+Indexes sit on `date`, `source`, and `title` for the queries the CLI actually runs.
 
-## Error Handling
+## Error handling
 
-The scraper implements multiple layers of resilience:
+A few layers, because anything that touches the network needs them:
 
-1. **HTTP Retry Logic**: Exponential backoff with configurable max retries
-2. **HTML Parsing**: Gracefully handles malformed markup
-3. **Data Validation**: Skips invalid events with detailed logging
-4. **Network Failures**: Falls back to mock data (offline mode)
-5. **Database Errors**: Handles duplicates and constraint violations
+1. HTTP layer retries with exponential backoff (configurable)
+2. Parser tolerates malformed markup, missing fields, weird whitespace
+3. The Event model validates fields and skips bad rows with a log line
+4. If a network call ultimately fails, the scraper drops back to mock HTML so the rest of the pipeline still has something to chew on
+5. The DB layer treats unique constraint violations as "already seen", not as errors
 
-## Configuration
+## Config
 
-Edit `config.py` to customize:
+Open `config.py` to tweak:
 
-- **SOURCES**: Add/remove event source URLs
-- **USER_AGENT**: HTTP User-Agent string
-- **REQUEST_TIMEOUT**: Seconds to wait for responses
-- **REQUEST_DELAY**: Seconds between requests (politeness)
-- **RETRY_TOTAL**: Maximum retry attempts
-- **RETRY_BACKOFF_FACTOR**: Exponential backoff multiplier
-- **LOG_LEVEL**: Logging verbosity
+* `SOURCES`: dictionary of source name to URL
+* `USER_AGENT`: HTTP User-Agent string
+* `REQUEST_TIMEOUT`: per request timeout in seconds
+* `REQUEST_DELAY`: politeness delay between hits
+* `RETRY_TOTAL`: max retries
+* `RETRY_BACKOFF_FACTOR`: backoff multiplier
+* `LOG_LEVEL`: how loud the logs are
 
-## Example: Adding a New Event Source
+## Adding a new source
 
-1. Add URL to `SOURCES` in `config.py`:
+1. Add the URL to `SOURCES`:
+
    ```python
    SOURCES = {
        "Rutgers Events": "https://www.rutgers.edu/events",
@@ -212,51 +195,46 @@ Edit `config.py` to customize:
    }
    ```
 
-2. (Optional) Update scraper's `_parse_events()` if the HTML structure differs significantly
+2. If the new site's HTML is shaped differently, update `_parse_events()` in the scraper.
 
-3. Run `python main.py scrape` to collect from the new source
+3. Run `python main.py scrape`.
 
-## Performance Notes
+## Performance
 
-- First run may take 10-30 seconds depending on network latency
-- Subsequent searches are nearly instant (indexed SQLite)
-- Mock fallback ensures operation even if all sources are unreachable
-- Database grows ~100-200 bytes per event
+First run is the slow one: 10 to 30 seconds depending on how the upstream sites feel. Searches are basically instant since SQLite is indexed. Storage is around 100 to 200 bytes per event, so the DB stays small for a long time.
 
-## Testing
+## Testing it offline
 
-The project includes mock data for offline testing and CI/CD:
+The fallback mock HTML means the whole CLI works without an internet connection. Useful for CI and for working on a plane:
 
 ```bash
-# Scraping works offline (uses mock HTML)
-python main.py scrape
-
-# Database operations work on any system
+python main.py scrape   # uses mock data when sources are unreachable
 python main.py list
 python main.py stats
 ```
 
-## Limitations and Future Enhancements
+## Known limits and stuff I'd improve
 
-### Current Limitations
-- Single-threaded scraping (sequential source fetching)
-- Basic text-based search (no full-text search)
-- Mock data is hardcoded (not configurable)
+Right now:
 
-### Potential Enhancements
-- Async/concurrent scraping for faster collection
-- Full-text search indexing
-- Scheduled scraping (cron jobs)
-- Event recommendation engine
-- Web UI dashboard
-- MongoDB/PostgreSQL support for scaling
-- Webhook notifications for new events
+* Single threaded, sources are fetched one at a time
+* Search is `LIKE` based, not full text
+* Mock data is hardcoded rather than loaded from a fixtures file
+
+Possible upgrades:
+
+* `asyncio` and `httpx` for concurrent fetches
+* SQLite FTS5 for real full text search
+* A cron friendly entry point for scheduled scraping
+* Tag based recommendation
+* A small web dashboard
+* Postgres support once the dataset outgrows SQLite
+* Webhook or email notifications for new events
 
 ## License
 
-This is a portfolio project for educational purposes.
+Educational portfolio project.
 
 ## Author
 
-CS Portfolio Project - Campus Event Scraper
-Built to demonstrate web scraping, data engineering, and backend development skills.
+Baavansh Reddy Gundlapalli. Built to show off some basic web scraping, data engineering, and CLI work.
